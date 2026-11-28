@@ -1,0 +1,136 @@
+name: Build SBC Xmas Song APK (Auto ZIP)
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Auto-find and extract ZIP file
+        run: |
+          mkdir -p extracted_zip
+          ZIP_FILE=$(find . -maxdepth 3 -name "*.zip" ! -path "./extracted_zip/*" | head -n 1)
+
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Found ZIP file: $ZIP_FILE"
+            unzip -o "$ZIP_FILE" -d extracted_zip
+
+            # If the zip contains a single top-level folder, move its contents up
+            COUNT=$(ls -1 extracted_zip | wc -l)
+            FIRST_ITEM=$(ls -1 extracted_zip | head -n 1)
+            if [ "$COUNT" -eq 1 ] && [ -d "extracted_zip/$FIRST_ITEM" ]; then
+              cp -rn "extracted_zip/$FIRST_ITEM/." .
+            else
+              cp -rn extracted_zip/. .
+            fi
+          else
+            echo "No .zip file found in repository. Using existing files."
+          fi
+
+          # Ensure songs.pdf is copied into www/ and android assets if present anywhere
+          FOUND_PDF=$(find . -maxdepth 4 -name "*.pdf" ! -path "./android/*" ! -path "./node_modules/*" | head -n 1)
+          if [ -n "$FOUND_PDF" ]; then
+            mkdir -p www
+            cp -f "$FOUND_PDF" www/songs.pdf
+            echo "Copied PDF to www/songs.pdf from $FOUND_PDF"
+          fi
+
+      - name: Create fallback package.json & capacitor.config.json if missing
+        run: |
+          if [ ! -f "package.json" ]; then
+            cat << 'EOF' > package.json
+          {
+            "name": "sbc-xmas-song",
+            "version": "1.0.0",
+            "description": "SBC Xmas Song",
+            "main": "www/index.html",
+            "dependencies": {
+              "@capacitor/android": "^6.0.0",
+              "@capacitor/core": "^6.0.0"
+            },
+            "devDependencies": {
+              "@capacitor/cli": "^6.0.0"
+            }
+          }
+          EOF
+          fi
+
+          if [ ! -f "capacitor.config.json" ]; then
+            cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "com.sbc.xmassong",
+            "appName": "SBC Xmas Song",
+            "webDir": "www",
+            "server": {
+              "androidScheme": "https"
+            }
+          }
+          EOF
+          fi
+
+          mkdir -p www
+          if [ ! -f "www/index.html" ]; then
+            echo "<h1>SBC Xmas Song</h1>" > www/index.html
+          fi
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Initialize Capacitor Android
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+          if [ -f "www/songs.pdf" ]; then
+            mkdir -p android/app/src/main/assets
+            cp -f www/songs.pdf android/app/src/main/assets/songs.pdf
+          fi
+
+      - name: Set App Icon from icon.png if available
+        run: |
+          ICON_FILE=$(find . -maxdepth 4 -name "icon.png" ! -path "./android/*" ! -path "./node_modules/*" | head -n 1)
+          if [ -n "$ICON_FILE" ]; then
+            python3 -c "
+from PIL import Image
+import os
+img = Image.open('$ICON_FILE').convert('RGBA')
+sizes = {'mdpi': 48, 'hdpi': 72, 'xhdpi': 96, 'xxhdpi': 144, 'xxxhdpi': 192}
+for density, size in sizes.items():
+    d = f'android/app/src/main/res/mipmap-{density}'
+    os.makedirs(d, exist_ok=True)
+    img.resize((size, size), Image.LANCZOS).save(f'{d}/ic_launcher.png')
+    img.resize((size, size), Image.LANCZOS).save(f'{d}/ic_launcher_round.png')
+    img.resize((size, size), Image.LANCZOS).save(f'{d}/ic_launcher_foreground.png')
+" || true
+          fi
+
+      - name: Build Debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SBC-Xmas-Song-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
