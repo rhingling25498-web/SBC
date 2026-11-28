@@ -33,7 +33,6 @@ jobs:
             echo "Found ZIP file: $ZIP_FILE"
             unzip -o "$ZIP_FILE" -d extracted_zip
 
-            # If the zip contains a single top-level folder, move its contents up
             COUNT=$(ls -1 extracted_zip | wc -l)
             FIRST_ITEM=$(ls -1 extracted_zip | head -n 1)
             if [ "$COUNT" -eq 1 ] && [ -d "extracted_zip/$FIRST_ITEM" ]; then
@@ -45,7 +44,6 @@ jobs:
             echo "No .zip file found in repository. Using existing files."
           fi
 
-          # Ensure songs.pdf is copied into www/ and android assets if present anywhere
           FOUND_PDF=$(find . -maxdepth 4 -name "*.pdf" ! -path "./android/*" ! -path "./node_modules/*" | head -n 1)
           if [ -n "$FOUND_PDF" ]; then
             mkdir -p www
@@ -109,18 +107,22 @@ jobs:
         run: |
           ICON_FILE=$(find . -maxdepth 4 -name "icon.png" ! -path "./android/*" ! -path "./node_modules/*" | head -n 1)
           if [ -n "$ICON_FILE" ]; then
-            python3 -c "
-from PIL import Image
-import os
-img = Image.open('$ICON_FILE').convert('RGBA')
-sizes = {'mdpi': 48, 'hdpi': 72, 'xhdpi': 96, 'xxhdpi': 144, 'xxxhdpi': 192}
-for density, size in sizes.items():
-    d = f'android/app/src/main/res/mipmap-{density}'
-    os.makedirs(d, exist_ok=True)
-    img.resize((size, size), Image.LANCZOS).save(f'{d}/ic_launcher.png')
-    img.resize((size, size), Image.LANCZOS).save(f'{d}/ic_launcher_round.png')
-    img.resize((size, size), Image.LANCZOS).save(f'{d}/ic_launcher_foreground.png')
-" || true
+            export ICON_FILE
+            python3 - << 'EOF'
+          from PIL import Image
+          import os
+
+          icon_path = os.environ.get("ICON_FILE")
+          img = Image.open(icon_path).convert("RGBA")
+          sizes = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
+          for density, size in sizes.items():
+              out_dir = f"android/app/src/main/res/mipmap-{density}"
+              os.makedirs(out_dir, exist_ok=True)
+              resized = img.resize((size, size), Image.LANCZOS)
+              resized.save(f"{out_dir}/ic_launcher.png")
+              resized.save(f"{out_dir}/ic_launcher_round.png")
+              resized.save(f"{out_dir}/ic_launcher_foreground.png")
+          EOF
           fi
 
       - name: Build Debug APK
